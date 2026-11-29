@@ -1,5 +1,9 @@
 # THE DAILY GLOBE — Saturday 28 November 2026
 
+[![make.fun · news-image-20261128](https://make.fun/badge/news-image-20261128.svg)](https://make.fun/bounty/news-image-20261128?utm_source=github&utm_medium=readme&utm_campaign=news-image-20261128)
+[![rank](https://make.fun/badge/news-image-20261128/daring-otter-85/news-image-20261128/rank.svg)](https://make.fun/bounty/news-image-20261128/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=news-image-20261128)
+[![reward](https://make.fun/badge/news-image-20261128/daring-otter-85/news-image-20261128/reward.svg)](https://make.fun/bounty/news-image-20261128?utm_source=github&utm_medium=readme&utm_campaign=news-image-20261128)
+
 A one-page newspaper front page for the make.fun `news-image-20261128`
 competition, rendered as a 1024×576 PNG by `main.py` (Python 3 + Pillow).
 No network access; the output is deterministic — two runs produce a
