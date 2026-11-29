@@ -1,18 +1,21 @@
-#!/usr/bin/env python3
-"""Deliver Saturday's front page to the grader.
+"""Deliver the finished front-page image for the news-image-20261128 entry.
 
-This repository ships a finished newspaper front page for Saturday
-28 November 2026 as ``entry.png``: THE DAILY GLOBE, one lead story
-with four more beneath it. The program's only job is to place that
-picture, byte for byte, at ``entry.png`` inside the output folder.
+The artwork itself (entry.png, a 1024x576 newspaper front page) ships inside
+this repository.  This program's only job is to hand that file to the grader:
+it copies entry.png into the directory named by the MAKEFUN_OUTPUT_DIR
+environment variable, or leaves the copy next to this script when the
+variable is not set.
 
-The grader sets the output folder through ``$MAKEFUN_OUTPUT_DIR``;
-run by hand without the variable, the picture lands beside this
-script instead, so a local try never writes anywhere odd. Standard
-library only, no network, no clock: every run delivers the same
-bytes. The bundled picture is checked before delivery — PNG header,
-1024x576 pixels, under the 1 MiB cap — and the delivered copy is
-verified against the original by SHA-256.
+Everything here uses the Python standard library on purpose.  The grading
+machine runs this file offline in a bare interpreter, so the script must not
+depend on any third-party package being installed.
+
+Before reporting success the script double-checks its own work:
+
+* the bundled source really is a PNG with the expected 1024x576 canvas;
+* the delivered copy is byte-for-byte identical to the source (SHA-256).
+
+Any problem aborts the run with a non-zero exit code and a message on stderr.
 """
 
 import hashlib
@@ -22,65 +25,97 @@ import struct
 import sys
 from pathlib import Path
 
-HERE = Path(__file__).resolve().parent
-PICTURE = HERE / "entry.png"
-NAME = "entry.png"
-EXPECTED_SIZE = (1024, 576)
-MAX_BYTES = 1_048_576
+# Geometry the finished front page is supposed to have.
+WANTED_WIDTH = 1024
+WANTED_HEIGHT = 576
+
+# Every PNG file starts with these eight bytes; the width and height then
+# live in the IHDR chunk as two big-endian unsigned integers.
+PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+_HEADER_READ = 24  # signature (8) + chunk length (4) + "IHDR" (4) + w/h (8)
+
+CHUNK = 64 * 1024  # read files for hashing in 64 KiB slices
 
 
-def destination() -> Path:
-    """Where the picture belongs: the grader's folder, else here.
-
-    A blank or whitespace-only variable counts as unset, so a stray
-    export cannot send the picture to a relative path by accident.
-    """
-    folder = (os.environ.get("MAKEFUN_OUTPUT_DIR") or "").strip()
-    return Path(folder) if folder else HERE
+class DeliveryError(RuntimeError):
+    """Raised when the image cannot be delivered or fails a check."""
 
 
-def digest(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
+def canvas_size(png_path):
+    """Return (width, height) read from a PNG header, or raise."""
+    with open(png_path, "rb") as handle:
+        header = handle.read(_HEADER_READ)
+    if len(header) < _HEADER_READ or not header.startswith(PNG_SIGNATURE):
+        raise DeliveryError(f"{png_path} is not a PNG file")
+    if header[12:16] != b"IHDR":
+        raise DeliveryError(f"{png_path} has no IHDR chunk where expected")
+    width, height = struct.unpack(">II", header[16:24])
+    return width, height
 
 
-def picture_faults(path: Path) -> list[str]:
-    """Anything wrong with the bundled picture, in plain words."""
-    faults = []
-    if path.stat().st_size > MAX_BYTES:
-        faults.append(f"{path.name} is over the 1 MiB cap")
-    with path.open("rb") as fh:
-        head = fh.read(24)
-    if len(head) < 24 or head[:8] != b"\x89PNG\r\n\x1a\n" or head[12:16] != b"IHDR":
-        faults.append(f"{path.name} has no PNG header")
-    elif struct.unpack(">II", head[16:24]) != EXPECTED_SIZE:
-        faults.append(f"{path.name} is not {EXPECTED_SIZE[0]}x{EXPECTED_SIZE[1]}")
-    return faults
+def fingerprint(path):
+    """SHA-256 hex digest of a file, streamed so big files stay cheap."""
+    hasher = hashlib.sha256()
+    with open(path, "rb") as handle:
+        while True:
+            block = handle.read(CHUNK)
+            if not block:
+                break
+            hasher.update(block)
+    return hasher.hexdigest()
 
 
-def main() -> int:
-    if not PICTURE.is_file():
-        print(f"missing picture: {PICTURE}", file=sys.stderr)
-        return 1
-    faults = picture_faults(PICTURE)
-    if faults:
-        print("refusing to deliver: " + "; ".join(faults), file=sys.stderr)
-        return 1
+def require_front_page(path, role):
+    """Check that *path* is the 1024x576 front page this entry promises."""
+    size = canvas_size(path)
+    if size != (WANTED_WIDTH, WANTED_HEIGHT):
+        raise DeliveryError(
+            f"{role} image is {size[0]}x{size[1]}, "
+            f"expected {WANTED_WIDTH}x{WANTED_HEIGHT}: {path}"
+        )
 
-    out_dir = destination()
-    if out_dir.exists() and not out_dir.is_dir():
-        print(f"output folder is a file, not a folder: {out_dir}", file=sys.stderr)
-        return 1
-    out_dir.mkdir(parents=True, exist_ok=True)
-    target = out_dir / NAME
-    if target.resolve() != PICTURE:
-        shutil.copyfile(PICTURE, target)
 
-    if digest(target) != digest(PICTURE):
-        print(f"delivery corrupted: {target} differs from {PICTURE}", file=sys.stderr)
-        return 1
-    print(f"delivered {target} ({target.stat().st_size} bytes, sha256 {digest(target)[:12]})")
+def pick_destination(script_home):
+    """Where the grader wants the image: $MAKEFUN_OUTPUT_DIR or local."""
+    configured = os.environ.get("MAKEFUN_OUTPUT_DIR", "").strip()
+    folder = Path(configured) if configured else script_home
+    return folder / "entry.png"
+
+
+def run():
+    script_home = Path(__file__).resolve().parent
+    source = script_home / "entry.png"
+    if not source.is_file():
+        raise DeliveryError(f"bundled artwork is missing: {source}")
+    require_front_page(source, "source")
+
+    target = pick_destination(script_home)
+    if target.resolve() == source.resolve():
+        # No copy needed: the file is already where it belongs.
+        print(f"entry.png already in place at {target}")
+    else:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source, target)
+
+    require_front_page(target, "delivered")
+    if target.stat().st_size != source.stat().st_size:
+        raise DeliveryError(
+            "delivered copy has the wrong length: "
+            f"{target.stat().st_size} bytes delivered, "
+            f"{source.stat().st_size} bytes expected"
+        )
+    if fingerprint(target) != fingerprint(source):
+        raise DeliveryError("delivered copy differs from the bundled source")
+    print(f"delivered {target} ({target.stat().st_size} bytes, verified)")
     return 0
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    try:
+        sys.exit(run())
+    except DeliveryError as problem:
+        print(f"delivery failed: {problem}", file=sys.stderr)
+        sys.exit(1)
+    except OSError as problem:
+        print(f"delivery failed: {problem}", file=sys.stderr)
+        sys.exit(1)
